@@ -5,7 +5,11 @@ Step-by-step to generate a new release of wheels.
 ## Requirements
 
 - **No GPU required.** SageAttention only needs the CUDA toolkit (NVCC) at
-  build time, which ships with the `pytorch/pytorch:*-devel` base image.
+  build time, which ships with the `pytorch/pytorch:*-devel` base image. The
+  SM 90 extension links with `-lcuda`; without an NVIDIA driver,
+  `build-wheel.sh` links it against the toolkit's `lib64/stubs/libcuda.so`,
+  and the wheel loads the real driver at runtime. Still run the GPU check
+  below before promoting the release.
 - ~6 GB of free RAM per architecture being built (the `_fused.so` link step
   is memory-hungry). On small runners (4–8 GB) build one arch at a time.
 - Docker **or** a host that already has PyTorch + NVCC (native backend).
@@ -185,9 +189,19 @@ echo "$TAG"
 ```bash
 gh release create "$TAG" \
     --repo tcpassos/sage-wheels-linux \
+    --prerelease \
     --title "$TAG" \
     --notes "Sage ${SAGE_VER} (thu-ml/SageAttention@${SAGE_COMMIT}) compiled against PyTorch ${TORCH_VER} + CUDA ${CUDA_TAG}, Python 3.${PY_DIGITS:1}. Built on $(date -u +%F)." \
     dist/sageattention-*.whl dist/SHA256SUMS
+```
+
+Publish it as a **pre-release**: the `comfyui-cloud` entrypoint skips
+pre-releases unless `SAGE_PREBUILT_TAG` names one, so no pod picks the new
+wheels up yet. Test it on a GPU (see "Verification on a GPU pod" below; a
+`comfyui-cloud` pod with `SAGE_PREBUILT_TAG=$TAG` also works), then promote it:
+
+```bash
+gh release edit "$TAG" --repo tcpassos/sage-wheels-linux --prerelease=false --latest
 ```
 
 Alternative without `gh`: download `dist/` from the pod (panel, `scp`,
@@ -223,9 +237,9 @@ Docker installed, the scripts will pick `native` automatically.
 If you are not root and the deps are already there, set:
 `SKIP_APT=1 SKIP_PIP_DEPS=1`.
 
-## Verification on a GPU pod (before publishing)
+## Verification on a GPU pod (before promoting the release)
 
-The build only proves the code compiles. Before publishing, run a real
+The build only proves the code compiles. Before promoting the release, run a real
 kernel on at least one pod per GPU family you care about (the `comfyui-cloud`
 image tag paired with the release is a good base). Pick the wheel for the
 pod's SM:

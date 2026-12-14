@@ -88,6 +88,23 @@ if python -c "import sys, torch; v = tuple(int(x) for x in torch.__version__.spl
     fi
 fi
 
+# The sm90 extension links with -lcuda (the driver library). A host without an
+# NVIDIA driver (CPU-only pod, CI runner, docker build) has no libcuda.so, so
+# link against the toolkit's stub instead. LIBRARY_PATH is only used at link
+# time; the wheel records libcuda.so.1 and loads the real driver at runtime.
+CUDA_ROOT="${CUDA_HOME:-/usr/local/cuda}"
+for stub_dir in "$CUDA_ROOT/lib64/stubs" "$CUDA_ROOT/targets/x86_64-linux/lib/stubs"; do
+    if [ -f "$stub_dir/libcuda.so" ]; then
+        export LIBRARY_PATH="$stub_dir${LIBRARY_PATH:+:$LIBRARY_PATH}"
+        echo "==> linking against libcuda stub in $stub_dir"
+        break
+    fi
+done
+case ":${LIBRARY_PATH:-}:" in
+    *stubs*) ;;
+    *) echo "WARN: no libcuda stub under $CUDA_ROOT; the sm90 link needs libcuda.so (NVIDIA driver)" ;;
+esac
+
 echo "==> pip wheel (TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST, MAX_JOBS=$MAX_JOBS)"
 mkdir -p "$WHEEL_TMP"
 pip wheel . --no-build-isolation --no-deps -w "$WHEEL_TMP"

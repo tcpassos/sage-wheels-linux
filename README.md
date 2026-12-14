@@ -42,8 +42,11 @@ Each release also includes a `SHA256SUMS` file for verification.
 
 | SAGE_VER | TORCH_VER | CUDA_TAG | PY_VER | SM archs                | Paired Docker tag                  |
 |----------|-----------|----------|--------|-------------------------|------------------------------------|
-| 2.2.0    | 2.12.0    | cu130    | 3.12   | 75, 80, 86, 89, 90, 120 | `tcpassos/comfyui-cloud:latest`    |
-| 2.2.0    | 2.11.0    | cu128    | 3.12   | 75, 80, 86, 89, 90, 120 | `tcpassos/comfyui-cloud:cu128`     |
+| 2.2.0 @ `eed55af` | 2.12.0 | cu130 | 3.12 | 80, 86, 89, 90, 120 | `tcpassos/comfyui-cloud:latest` / `:cu130` |
+| 2.2.0 (May 2026, superseded) | 2.12.0 | cu130 | 3.12 | 75\*, 80, 86, 89, 90, 120 | (older `:latest` builds) |
+| 2.2.0 (May 2026) | 2.11.0 | cu128 | 3.12 | 75\*, 80, 86, 89, 90, 120 | `tcpassos/comfyui-cloud:cu128` (retired, frozen) |
+
+\* The SM 75 wheels of the May 2026 releases install but do not work: SageAttention 2.x has no Turing kernels, so `sageattn()` raises. New builds refuse SM 75.
 
 The paired Docker tag is the [`tcpassos/comfyui-cloud`](https://hub.docker.com/r/tcpassos/comfyui-cloud) image whose torch / CUDA / Python combo matches the release tag — the image's entrypoint queries this repo at boot and pulls the wheel matching the GPU's SM.
 
