@@ -53,14 +53,40 @@ fi
 
 cd "$SRC_DIR"
 git fetch --all --tags -q || true
-git checkout "$SAGE_REF"
 echo "==> clean stale build artifacts from previous SM builds"
-git clean -fdx
-git reset --hard HEAD
-echo "    commit: $(git rev-parse HEAD)"
+git reset -q --hard HEAD
+git clean -fdxq
+git -c advice.detachedHead=false checkout -q "$SAGE_REF"
+COMMIT="$(git rev-parse HEAD)"
+echo "    commit: $COMMIT"
+
+# Every wheel of one release must come from the same commit: record it, and
+# refuse to mix commits in the same OUT_DIR.
+# The commit file is written only after a wheel is produced (see the end).
+if [ -f "$OUT_DIR/SAGE_COMMIT" ]; then
+    if [ "$(cat "$OUT_DIR/SAGE_COMMIT")" != "$COMMIT" ]; then
+        echo "ERROR: $OUT_DIR already holds wheels from commit $(cat "$OUT_DIR/SAGE_COMMIT"); empty it first."
+        exit 1
+    fi
+elif compgen -G "$OUT_DIR/sageattention-*.whl" >/dev/null; then
+    echo "ERROR: $OUT_DIR holds wheels of unknown commit (no SAGE_COMMIT); empty it first."
+    exit 1
+fi
 
 echo "==> torch sanity"
 python -c "import torch; print(\"torch=\"+torch.__version__, \"cuda=\"+(torch.version.cuda or \"none\"))"
+
+# PyTorch 2.13+ headers need C++20, but SageAttention 2.x's setup.py hardcodes
+# -std=c++17 for both the host compiler and nvcc. Switch it in the throwaway
+# checkout (reset above on every build) when the installed torch needs it.
+if python -c "import sys, torch; v = tuple(int(x) for x in torch.__version__.split('+')[0].split('.')[:2]); sys.exit(0 if v >= (2, 13) else 1)"; then
+    echo "==> torch >= 2.13: building with -std=c++20"
+    sed -i 's/-std=c++17/-std=c++20/g' setup.py
+    if ! grep -q -- '-std=c++20' setup.py || grep -q -- '-std=c++17' setup.py; then
+        echo "ERROR: could not switch setup.py to C++20"
+        exit 1
+    fi
+fi
 
 echo "==> pip wheel (TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST, MAX_JOBS=$MAX_JOBS)"
 mkdir -p "$WHEEL_TMP"
@@ -87,5 +113,6 @@ if [ "$NEW" = "$BASE" ]; then
 fi
 
 cp "$WHL" "$OUT_DIR/$NEW"
-chown "$(stat -c %u:%g "$OUT_DIR")" "$OUT_DIR/$NEW" || true
+echo "$COMMIT" > "$OUT_DIR/SAGE_COMMIT"
+chown "$(stat -c %u:%g "$OUT_DIR")" "$OUT_DIR/$NEW" "$OUT_DIR/SAGE_COMMIT" || true
 echo "==> done: $NEW"

@@ -10,16 +10,26 @@ Each release contains wheels for multiple GPU architectures.
 
 **Release tag**:
 ```
-sage-<SAGE_VER>-torch-<TORCH_VER>-<CUDA_TAG>-py<PY_VER>
+sage-<SAGE_VER>-<COMMIT>-torch-<TORCH_VER>-<CUDA_TAG>-py<PY_VER>
 ```
-Example: `sage-2.2.0-torch-2.12.0-cu130-py312`
+Example: `sage-2.2.0-eed55af-torch-2.12.0-cu130-py312`
+
+`<COMMIT>` is the short `thu-ml/SageAttention` commit the wheels were built
+from (pinned in [`sage-ref.txt`](./sage-ref.txt)). Upstream keeps the version
+at 2.2.0 between fixes, so the commit is what tells releases apart. Releases
+before December 2026 have no commit in the tag (they were built from `main`).
+
+The `comfyui-cloud` entrypoint picks the newest published release whose tag
+contains its `torch-<ver>-<cuda>-py<ver>`, so a new release reaches new pods
+on its own. Pods can pin one with `SAGE_PREBUILT_TAG`.
 
 **Asset filename** (uses PEP 427 *build tag* to distinguish arch):
 ```
 sageattention-<SAGE_VER>-<SM>-cp<PYMM>-cp<PYMM>-linux_x86_64.whl
 ```
-Where `<SM>` is the compute capability without the dot: `75` (Turing), `80` (Ampere), `86` (Ampere), `89` (Ada), `90`
-(Hopper), `120` (Blackwell), etc.
+Where `<SM>` is the compute capability without the dot: `80` (Ampere), `86` (Ampere), `89` (Ada), `90`
+(Hopper), `120` (Blackwell). SageAttention 2.x has no kernels for `75` (Turing); the `-75` wheels in the
+May 2026 releases don't work and are not built anymore.
 
 Examples:
 - `sageattention-2.2.0-89-cp312-cp312-linux_x86_64.whl`  → RTX 4090, L40
