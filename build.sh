@@ -4,10 +4,11 @@
 # Usage:
 #   ./build.sh <SM>
 #
-# Where <SM> is the compute capability without the dot: 89, 90, 100, 120, ...
+# Where <SM> is the compute capability without the dot: 80, 86, 89, 90, 120.
 #
 # Overridable environment variables:
-#   SAGE_REF       Tag/branch/commit of thu-ml/SageAttention (default: main)
+#   SAGE_REF       Commit (or tag) of thu-ml/SageAttention. Defaults to the
+#                  commit pinned in sage-ref.txt; avoid moving refs like main.
 #   TORCH_VER      Target torch version (default: 2.12.0)
 #   CUDA_TAG       CUDA tag (default: cu130)
 #   PY_TAG         Python tag (default: cp312)
@@ -25,17 +26,17 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SM="${1:?usage: $0 <SM>   e.g. $0 90}"
 
 case "$SM" in
-    75)  ARCH="7.5" ;;
     80)  ARCH="8.0" ;;
     86)  ARCH="8.6" ;;
     89)  ARCH="8.9" ;;
     90)  ARCH="9.0" ;;
-    100) ARCH="10.0" ;;
     120) ARCH="12.0" ;;
+    75)  echo "ERROR: SageAttention 2.x has no CUDA kernels for SM 75 (Turing); its wheel would fail at runtime." >&2; exit 1 ;;
+    100) echo "ERROR: SageAttention 2.x does not dispatch SM 100 (sageattn() raises 'Unsupported CUDA architecture')." >&2; exit 1 ;;
     *) echo "ERROR: SM '$SM' not supported. Add it to the case in build.sh." >&2; exit 1 ;;
 esac
 
-SAGE_REF="${SAGE_REF:-main}"
+SAGE_REF="${SAGE_REF:-$(tr -d '[:space:]' < "$SCRIPT_DIR/sage-ref.txt")}"
 BASE_IMAGE="${BASE_IMAGE:-pytorch/pytorch:2.12.0-cuda13.0-cudnn9-devel}"
 OUT_DIR="${OUT_DIR:-$(pwd)/dist}"
 MAX_JOBS="${MAX_JOBS:-4}"

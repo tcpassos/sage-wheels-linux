@@ -14,11 +14,10 @@ Step-by-step to generate a new release of wheels.
 ## Default build matrix
 
 `build-all.sh` builds these compute capabilities by default
-(`SM_LIST="75 80 86 89 90 120"`):
+(`SM_LIST="80 86 89 90 120"`):
 
 | SM  | Arch       | Example GPUs                |
 |-----|------------|-----------------------------|
-| 75  | Turing     | RTX 20xx, T4                |
 | 80  | Ampere     | A100                        |
 | 86  | Ampere     | RTX 30xx, A10, A40          |
 | 89  | Ada        | RTX 40xx, L40, L40S         |
@@ -26,6 +25,22 @@ Step-by-step to generate a new release of wheels.
 | 120 | Blackwell  | B200, RTX 50xx              |
 
 Override with `SM_LIST="86 89"` (or any subset) to build fewer archs.
+
+SM 75 (Turing) and SM 100 are refused: SageAttention 2.x has no CUDA kernels
+for Turing and does not dispatch SM 100, so `sageattn()` would raise
+`Unsupported CUDA architecture` on those GPUs.
+
+## Pinned SageAttention commit
+
+The wheels are built from the `thu-ml/SageAttention` commit in
+[`sage-ref.txt`](./sage-ref.txt), never from a moving branch. Override it with
+`SAGE_REF=<commit>` for a one-off build. Each build writes the commit it used
+to `dist/SAGE_COMMIT`. `build-all.sh` needs an empty `dist/` and single-arch
+builds refuse to mix commits, so one release always comes from one commit.
+
+When the installed torch is 2.13 or newer, `build-wheel.sh` switches
+SageAttention's hardcoded `-std=c++17` to `-std=c++20` (newer PyTorch headers
+need it).
 
 ## Version auto-detection
 
@@ -98,7 +113,6 @@ cd sage-wheels-linux
 ./build-all.sh
 
 # Or single-arch builds:
-./build.sh 75    # Turing    (RTX 20xx, T4)
 ./build.sh 80    # Ampere    (A100)
 ./build.sh 86    # Ampere    (RTX 30xx, A10)
 ./build.sh 89    # Ada       (RTX 40xx, L40)
@@ -156,12 +170,13 @@ gh api repos/tcpassos/sage-wheels-linux --jq .permissions
 #### 4b. Derive the tag from the wheels you just built
 
 ```bash
-SAGE_VER=$(ls dist/sageattention-*.whl | head -1 | sed -nE 's/.*sageattention-([0-9.]+)-.*/\1/p')
+SAGE_VER=$(ls dist/sageattention-*.whl | head -1 | sed -nE 's/.*sageattention-([^-]+)-.*/\1/p')
+SAGE_COMMIT=$(cat dist/SAGE_COMMIT)
 TORCH_VER=$(python -c 'import torch; print(torch.__version__.split("+")[0])')
 CUDA_TAG="cu$(python -c 'import torch; print((torch.version.cuda or "").replace(".",""))')"
 PY_VER="cp$(python -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
 PY_DIGITS="${PY_VER#cp}"
-TAG="sage-${SAGE_VER}-torch-${TORCH_VER}-${CUDA_TAG}-py${PY_DIGITS}"
+TAG="sage-${SAGE_VER}-${SAGE_COMMIT:0:7}-torch-${TORCH_VER}-${CUDA_TAG}-py${PY_DIGITS}"
 echo "$TAG"
 ```
 
@@ -171,7 +186,7 @@ echo "$TAG"
 gh release create "$TAG" \
     --repo tcpassos/sage-wheels-linux \
     --title "$TAG" \
-    --notes "Sage ${SAGE_VER} compiled against PyTorch ${TORCH_VER} + CUDA ${CUDA_TAG}, Python 3.${PY_DIGITS:1}. Built on $(date -u +%F)." \
+    --notes "Sage ${SAGE_VER} (thu-ml/SageAttention@${SAGE_COMMIT}) compiled against PyTorch ${TORCH_VER} + CUDA ${CUDA_TAG}, Python 3.${PY_DIGITS:1}. Built on $(date -u +%F)." \
     dist/sageattention-*.whl dist/SHA256SUMS
 ```
 
@@ -208,24 +223,33 @@ Docker installed, the scripts will pick `native` automatically.
 If you are not root and the deps are already there, set:
 `SKIP_APT=1 SKIP_PIP_DEPS=1`.
 
-## Optional verification on a GPU pod
+## Verification on a GPU pod (before publishing)
 
-Before publishing, it's wise to smoke-test at least one of the wheels on a
-pod with the matching GPU arch:
+The build only proves the code compiles. Before publishing, run a real
+kernel on at least one pod per GPU family you care about (the `comfyui-cloud`
+image tag paired with the release is a good base). Pick the wheel for the
+pod's SM:
 
 ```bash
-docker run --rm --gpus all -v $PWD/dist:/wheels \
-    pytorch/pytorch:2.12.0-cuda13.0-cudnn9-devel bash -c '
-        PIP_BREAK_SYSTEM_PACKAGES=1 pip install --no-deps /wheels/sageattention-2.2.0-90-*.whl &&
-        python -c "import sageattention; print(sageattention.__version__)" &&
-        python -c "import torch; from sageattention import sageattn; print(\"sageattn OK\")"
-    '
+SM=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
+pip install --no-deps --force-reinstall dist/sageattention-*-"$SM"-*.whl
+python - <<'PY'
+from importlib.metadata import version
+import torch
+from sageattention import sageattn
+print("sageattention", version("sageattention"), "torch", torch.__version__)
+q, k, v = (torch.randn(1, 8, 4096, 128, dtype=torch.float16, device="cuda") for _ in range(3))
+out = sageattn(q, k, v, tensor_layout="HND", is_causal=False)
+ref = torch.nn.functional.scaled_dot_product_attention(q, k, v)
+cos = torch.nn.functional.cosine_similarity(out.flatten().float(), ref.flatten().float(), dim=0)
+print("cosine vs SDPA:", cos.item())
+assert cos.item() > 0.99
+PY
 ```
 
 ## Updating to a new Sage version
 
-1. Edit `build.sh`: set `SAGE_REF` to the desired tag/commit of
-   `thu-ml/SageAttention`.
+1. Put the desired commit of `thu-ml/SageAttention` in `sage-ref.txt`.
 2. If torch or CUDA also changed, update `BASE_IMAGE` in `build.sh` and the
    `TORCH_VER` / `CUDA_TAG` defaults in `build-all.sh`.
 3. Rebuild + new release with a new tag. The old release stays valid for

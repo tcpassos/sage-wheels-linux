@@ -2,14 +2,14 @@
 # build-all.sh — Build wheels for every arch in SM_LIST and generate SHA256SUMS.
 #
 # Variables exported to build.sh:
-#   SAGE_REF       (default: main)
+#   SAGE_REF       (default: commit pinned in sage-ref.txt)
 #   TORCH_VER      (default: 2.12.0)
 #   CUDA_TAG       (default: cu130)
 #   PY_TAG         (default: cp312)
 #   BASE_IMAGE     (default: pytorch/pytorch:2.12.0-cuda13.0-cudnn9-devel)
 #   BUILD_BACKEND  (default: auto; values: docker|native|auto)
 #   OUT_DIR        (default: ./dist)
-#   SM_LIST        Space-separated list (default: "86 89 90 120")
+#   SM_LIST        Space-separated list (default: "80 86 89 90 120")
 #
 # On small runners (< 16 GB RAM), parallel builds of the _fused.so link step
 # can OOM. This script runs sequentially to stay safe.
@@ -18,7 +18,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-export SAGE_REF="${SAGE_REF:-main}"
+export SAGE_REF="${SAGE_REF:-$(tr -d '[:space:]' < sage-ref.txt)}"
 export BASE_IMAGE="${BASE_IMAGE:-pytorch/pytorch:2.12.0-cuda13.0-cudnn9-devel}"
 export BUILD_BACKEND="${BUILD_BACKEND:-auto}"
 export OUT_DIR="${OUT_DIR:-$(pwd)/dist}"
@@ -30,9 +30,17 @@ export OUT_DIR="${OUT_DIR:-$(pwd)/dist}"
 [ -n "${CUDA_TAG:-}" ]  && export CUDA_TAG
 [ -n "${PY_TAG:-}" ]    && export PY_TAG
 
-SM_LIST="${SM_LIST:-75 80 86 89 90 120}"
+SM_LIST="${SM_LIST:-80 86 89 90 120}"
 
 mkdir -p "$OUT_DIR"
+# A release must hold wheels from one commit only: start from an empty dist.
+shopt -s nullglob
+_old=( "$OUT_DIR"/sageattention-*.whl "$OUT_DIR"/SHA256SUM[S] "$OUT_DIR"/SAGE_COMMI[T] )
+shopt -u nullglob
+if [ "${#_old[@]}" -gt 0 ]; then
+    echo "ERROR: $OUT_DIR already has build output (${_old[*]##*/}). Move or delete it first." >&2
+    exit 1
+fi
 
 echo "==================================="
 echo "Building SageAttention wheels"
@@ -55,6 +63,7 @@ done
 echo
 echo "==> Generating SHA256SUMS"
 ( cd "$OUT_DIR" && sha256sum sageattention-*.whl > SHA256SUMS )
+echo "==> SageAttention commit: $(cat "$OUT_DIR/SAGE_COMMIT")"
 cat "$OUT_DIR/SHA256SUMS"
 
 # If values weren't provided up front, detect them now so the suggested tag
@@ -82,7 +91,7 @@ fi
 echo
 echo "==> Suggested tag:"
 PY_DIGITS="${PY_TAG#cp}"
-echo "    sage-<SAGE_VER>-torch-${TORCH_VER}-${CUDA_TAG}-py${PY_DIGITS}"
+echo "    sage-<SAGE_VER>-$(cut -c1-7 "$OUT_DIR/SAGE_COMMIT")-torch-${TORCH_VER}-${CUDA_TAG}-py${PY_DIGITS}"
 echo
 echo "    (replace <SAGE_VER> with the exact version baked into the wheel filenames)"
 echo
